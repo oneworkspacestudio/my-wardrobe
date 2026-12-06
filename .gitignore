@@ -1,0 +1,7 @@
+node_modules/
+internal/webui/dist/
+web/src/generated/
+*.exe
+*.zip
+*.log
+/test-results/

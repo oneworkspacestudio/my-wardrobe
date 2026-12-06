@@ -1,0 +1,52 @@
+Page Wardrobe
+  Row variant=topbar
+    Link variant=brand href="./" "My Wardrobe"
+    Row variant=navigation
+      Button variant=$nav.wardrobe action=wardrobe "Wardrobe"
+      Button variant=$nav.fitting action=fitting "Fitting room"
+      Button variant=$nav.settings action=settings "Settings"
+    Link variant=apps href=$workspace "Apps"
+  If condition=$ready
+    Section variant=workspace
+      If condition=$wardrobe
+        Section variant=collection
+          Card variant=hero
+            Stack variant=hero-copy
+              Heading level=1 "Your wardrobe"
+              Text "Photograph your clothes, then see what goes together."
+              Button variant=primary action=add "Add garment"
+          Row variant=collection-title
+            Heading level=2 "All garments"
+            Text $count
+          Section variant=toolbar
+            Field value=$controls
+          If condition=$empty
+            Card variant=empty
+              Icon name=hanger
+              Heading level=3 $emptyTitle
+              Text $emptyMessage
+          Grid variant=garments
+            For each=$cards
+              Field value=$item
+      If condition=$fitting
+        Section variant=collection
+          Stack variant=section-intro
+            Heading level=1 "Fitting room"
+            Text "See how colours and silhouettes work together on your avatar."
+          Grid variant=fitting-layout
+            Field value=$avatar
+            Field value=$slots
+      If condition=$settings
+        Section variant=settings
+          Stack variant=section-intro
+            Heading level=1 "Settings"
+          Field value=$settingsForm
+      Field value=$dialog
+  Else
+    Section variant=signin
+      Card variant=hero
+        Stack variant=hero-copy
+          Heading level=1 "Your wardrobe"
+          Text "Keep photos of your clothes in My Drive and put outfits together."
+          Field value=$signIn
+  Field value=$toast

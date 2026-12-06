@@ -1,0 +1,12 @@
+{
+  "schema": 1,
+  "id": "wardrobe",
+  "version": "0.1.0-preview.1",
+  "route": "/wardrobe",
+  "oidc": true,
+  "singleExecutable": true,
+  "minimumWorkspaceVersion": "0.3.0-preview.146",
+  "workspaceInstallerIntegration": 25,
+  "capabilities": [],
+  "storage": "scoped-my-drive-v1"
+}
