@@ -1,10 +1,11 @@
 import {createElement as h, useEffect, useRef, useState, type ChangeEvent, type FormEvent, type ReactNode} from 'react';
 import {createRoot} from 'react-dom/client';
-import {ArrowLeft, Camera, Check, Cloud, ImagePlus, LoaderCircle, Search, Sparkles, X} from 'lucide-react';
+import {ArrowLeft, Camera, Check, Cloud, LoaderCircle, Search, Sparkles, X} from 'lucide-react';
 import {Wardrobe} from './generated/Wardrobe';
 import {Avatar, garmentGuide} from './avatar';
 import {GuideCapture} from './guided-capture';
 import {CapturePreferences} from './generated/CapturePreferences';
+import {CaptureSources} from './generated/CaptureSources';
 import {ProviderSettings} from './generated/ProviderSettings';
 import './style.css';
 
@@ -111,8 +112,10 @@ function Capture({kinds, aiConfigured, deepseekConfigured, photoCutouts, onSave,
   const cutout = captured?.kind === kind ? captured.file : undefined;
   useEffect(() => {if (!guide) setGuideSource(undefined);}, [guide?.shape]);
   const [preview, setPreview] = useState('');
-  const [busy, setBusy] = useState(false);
+  const [operation, setOperation] = useState<'prepare' | 'save'>();
+  const busy = !!operation;
   const [error, setError] = useState('');
+  const [pickerMessage, setPickerMessage] = useState('');
   const [added, setAdded] = useState(0);
   const [id, setID] = useState(() => crypto.randomUUID());
   const camera = useRef<HTMLInputElement>(null);
@@ -127,14 +130,14 @@ function Capture({kinds, aiConfigured, deepseekConfigured, photoCutouts, onSave,
     const chosen = e.currentTarget.files?.[0];
     e.currentTarget.value = '';
     if (!chosen) return;
-    setError(''); setBusy(true);
+    setError(''); setPickerMessage(''); setOperation('prepare');
     try {
       const photo = await preparePhoto(chosen);
       if (guide) setGuideSource(photo);
       else {setFile(photo); setCaptured(undefined);}
     }
     catch (err) {setError(String((err as Error).message));}
-    finally {setBusy(false);}
+    finally {setOperation(undefined);}
   }
   async function save(keepOpen: boolean) {
     if (!file || !kind || busy || guideSource) return;
@@ -143,29 +146,35 @@ function Capture({kinds, aiConfigured, deepseekConfigured, photoCutouts, onSave,
     if (cutout) form.set('cutout', cutout);
     form.set('name', name); form.set('enhance', String(enhance && aiConfigured));
     form.set('describe', String(describe && deepseekConfigured));
-    setError(''); setBusy(true);
+    setError(''); setOperation('save');
     try {
       await onSave(form);
       if (keepOpen) {
         setAdded(added + 1); setFile(undefined); setCaptured(undefined); setName('');
-        setEnhance(false); setDescribe(false); setID(crypto.randomUUID());
+        setEnhance(false); setDescribe(false); setPickerMessage(''); setID(crypto.randomUUID());
         requestAnimationFrame(() => document.querySelector<HTMLButtonElement>('.capture-source')?.focus());
       } else onClose();
     } catch (err) {setError((err as Error).message);}
-    finally {setBusy(false);}
+    finally {setOperation(undefined);}
   }
   const typeField = field('Garment type', h('select', {
     value: kind, required: true, disabled: busy || !!guideSource,
     onChange: textChange(setKind),
   }, options(kinds, 'Choose a type')));
   const pickingDisabled = busy || (photoCutouts && !kind);
-  const cameraButtons = h('div', {className: 'actions split'},
-    button(guide ? (preview ? 'Retake cutout' : 'Open camera guide') : (preview ? 'Retake' : 'Take photo'),
+  const sources = h(CaptureSources, {onAction: () => {}, data: {
+    camera: button(guide ? (preview ? 'Retake cutout' : 'Open camera guide') : (preview ? 'Retake' : 'Take photo'),
       () => guide ? setGuideSource('camera') : camera.current?.click(),
       'secondary capture-source', h(Camera, {size: 17}), pickingDisabled),
-    h('label', {className: 'button secondary file-picker', 'aria-disabled': pickingDisabled},
-      h(ImagePlus, {size: 17, 'aria-hidden': true}), 'Photo library',
-      h('input', {type: 'file', accept: 'image/*', disabled: pickingDisabled, 'aria-label': 'Photo library', onChange: choose})));
+    // Let Android's system chooser offer its available sources.
+    // An image-only accept filter can send Chrome directly to a different picker.
+    library: field('Photo library', h('input', {
+      type: 'file', disabled: pickingDisabled, onChange: choose,
+      onClick: () => {setError(''); setPickerMessage('');},
+      onCancel: () => setPickerMessage('No photo selected. Choose a file to try again.'),
+    })),
+    device: guide ? button('Use device camera', () => camera.current?.click(), 'guide-device', undefined, busy) : null,
+  }});
   const closeGuide = () => setGuideSource(undefined);
   return h(Dialog, {title: 'Add garment', onClose, busy, children: h('form', {className: 'dialog-body', onSubmit: (e: FormEvent) => {e.preventDefault(); void save(false);}},
     added > 0 ? h('p', {className: 'notice', role: 'status'}, h(Check, {size: 17}), `${added} saved. Ready for the next photo.`) : null,
@@ -179,8 +188,7 @@ function Capture({kinds, aiConfigured, deepseekConfigured, photoCutouts, onSave,
           preview ? h('img', {className: 'capture-preview', src: preview, alt: cutout ? 'Photo cutout to be saved' : 'Garment to be saved'}) :
             h('div', {className: 'capture-placeholder'}, h(Camera, {size: 29}), h('span', null,
               photoCutouts && !kind ? 'Choose a type to open its camera guide' : 'Lay the garment flat in good light')),
-          cameraButtons,
-          guide ? button('Use device camera', () => camera.current?.click(), 'guide-device', undefined, busy) : null,
+          sources,
           cutout ? h('p', {className: 'notice'}, h(Check, {size: 17}), 'Photo cutout ready for the fitting room') : null),
     photoCutouts ? null : typeField,
     field('Name or description (optional)', h('input', {value: name, placeholder: 'e.g. Olive cotton T-shirt', maxLength: 80, onChange: textChange(setName)})),
@@ -188,6 +196,8 @@ function Capture({kinds, aiConfigured, deepseekConfigured, photoCutouts, onSave,
       h('span', null, 'Enhance with AI', h('small', null, 'Sends this photo to OpenAI using your key.'))) : null,
     deepseekConfigured ? h('label', {className: 'checkrow'}, h('input', {type: 'checkbox', checked: describe, onChange: (e: ChangeEvent<HTMLInputElement>) => setDescribe(e.currentTarget.checked)}),
       h('span', null, 'Describe photo with DeepSeek', h('small', null, 'Sends this photo to DeepSeek using your key.'))) : null,
+    operation === 'prepare' || pickerMessage ? h('p', {className: 'subtle', role: 'status'},
+      operation === 'prepare' ? 'Preparing your photo…' : pickerMessage) : null,
     error ? h('p', {className: 'error', role: 'alert'}, error) : null,
     h('div', {className: 'actions split'},
       h('button', {type: 'submit', className: 'button primary', disabled: busy || !kind || !file || !!guideSource}, busy ? h(LoaderCircle, {className: 'spin', size: 17}) : null, 'Save garment'),

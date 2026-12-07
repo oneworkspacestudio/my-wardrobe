@@ -12,8 +12,10 @@ Take photos in good light with the garment laid flat. The app prepares a smaller
 
 Turn on **Use photo cutouts** in Settings. Select a top or bottom type when
 adding a garment and open the camera guide. Lay the garment flat, align it
-inside the outline, and take the photo. You can also align a library photo
-using zoom and position controls.
+inside the outline, and take the photo. Under **Photo library**, tap
+**Choose file** and select a photo. On Android, choose **Media picker** or
+**Files** if the system asks which app to open. Use zoom and position to align
+the photo with the outline.
 
 Your wardrobe keeps the regular photo and a transparent cutout in My Drive.
 The fitting room uses cutouts when available. Older captures and other

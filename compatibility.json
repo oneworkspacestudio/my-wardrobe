@@ -1,7 +1,7 @@
 {
   "schema": 1,
   "id": "wardrobe",
-  "version": "0.1.0-preview.3",
+  "version": "0.1.0-preview.4",
   "route": "/wardrobe",
   "oidc": true,
   "singleExecutable": true,

@@ -72,17 +72,26 @@ try {
   const dialog = page.getByRole('dialog', {name: 'Add garment'});
   await dialog.getByLabel('Garment type').selectOption('tshirt');
   await dialog.getByLabel('Name or description').fill('Keep my capture open');
+  const library = dialog.getByLabel('Photo library', {exact: true});
+  assert(await library.isVisible());
+  assert.equal(await library.getAttribute('accept'), null);
+  assert.equal(await library.getAttribute('capture'), null);
+  assert.equal(await library.evaluate(input => getComputedStyle(input).opacity), '1');
   const [cancelled] = await Promise.all([
     page.waitForEvent('filechooser'),
-    dialog.getByText('Photo library', {exact: true}).tap(),
+    library.tap({position: {x: 25, y: 20}}),
   ]);
   await cancelled.element().dispatchEvent('cancel', {bubbles: true, cancelable: false});
   await page.waitForFunction(() => document.querySelector('dialog[aria-label="Add garment"]')?.open);
+  await dialog.getByText('No photo selected. Choose a file to try again.', {exact: true}).waitFor();
   assert.equal(await dialog.getByLabel('Garment type').inputValue(), 'tshirt');
   assert.equal(await dialog.getByLabel('Name or description').inputValue(), 'Keep my capture open');
+  await library.setInputFiles({name: 'notes.txt', mimeType: 'text/plain', buffer: Buffer.from('Not a photo')});
+  await dialog.getByRole('alert').getByText('This device could not open that image. Try JPEG or PNG.').waitFor();
+  assert.equal(await dialog.getByRole('button', {name: 'Save garment', exact: true}).isEnabled(), false);
   const [shirtPicker] = await Promise.all([
     page.waitForEvent('filechooser'),
-    dialog.getByText('Photo library', {exact: true}).tap(),
+    library.tap({position: {x: 25, y: 20}}),
   ]);
   const sample = await page.evaluate(() => {
     const canvas = document.createElement('canvas');
@@ -127,7 +136,7 @@ try {
   });
   const [picker] = await Promise.all([
     page.waitForEvent('filechooser'),
-    dialog.getByText('Photo library', {exact: true}).tap(),
+    library.tap({position: {x: 25, y: 20}}),
   ]);
   await picker.setFiles({
     name: 'synthetic-jeans.png', mimeType: 'image/png', buffer: Buffer.from(pattern, 'base64'),

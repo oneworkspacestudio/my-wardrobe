@@ -1,7 +1,7 @@
 {
   "name": "my-wardrobe",
   "private": true,
-  "version": "0.1.0-preview.3",
+  "version": "0.1.0-preview.4",
   "type": "module",
   "scripts": {"build": "node scripts/generate.mjs && tsc --noEmit && vite build"},
   "dependencies": {"@codedia/parser": "0.2.1", "lucide-react": "0.577.0", "react": "19.3.1", "react-dom": "19.3.1"},

@@ -50,3 +50,17 @@ unconfirmed in-flight work interrupted at startup. A type change or deletion
 prevents stale description results from appearing. Schema 3 preserves older
 garments and settings. The provider request and result were tested with a mocked
 transport, with no real API key or paid call.
+
+## Android photo library
+
+Preview.4 exposes the browser's visible Choose File control and lets Android
+choose the source through its system chooser. The camera and alignment guide
+retain their current controls. The capture form reports cancellation and photo
+preparation, and retains the entered garment type and name after cancellation
+or a failed decode.
+
+Chrome on an isolated Android 15 emulator opened the native chooser and
+preserved the draft after Back. The Windows Chrome mobile regression verified
+retrying the picker, rejecting a non-image, aligning and saving top and bottom
+photos, and displaying their cutouts in the fitting room. Existing data,
+provider settings and key isolation are covered by the upgraded fixture.

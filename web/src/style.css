@@ -137,11 +137,14 @@ dialog::backdrop { background: #1d342baa; }
 @media (prefers-reduced-motion: reduce) { .spin { animation: none; } }
 
 .capture-actions, .guided-capture { display: grid; gap: 10px; }
-.capture-actions .actions.split { align-items: stretch; }
-.file-picker { position: relative; }
-.file-picker input { position: absolute; inset: 0; width: 100%; height: 100%; opacity: 0; cursor: pointer; }
-.file-picker:has(input:focus-visible) { outline: 2px solid #357b65; outline-offset: 3px; }
-.file-picker[aria-disabled=true] { opacity: .5; cursor: default; }
+.capture-sources { display: grid; gap: 10px; }
+.capture-sources input[type=file] { padding: 0; color: var(--muted); cursor: pointer; }
+.capture-sources input[type=file]::file-selector-button {
+  min-height: 44px; padding: 9px 12px; margin-inline-end: 9px; cursor: inherit;
+  background: var(--green-soft); color: var(--green); border: 0; border-inline-end: 1px solid var(--border);
+  font: inherit; font-weight: 650;
+}
+.capture-sources input[type=file]:disabled { opacity: .5; cursor: default; }
 .guided-capture > p { font-size: .9rem; }
 .guide-stage { position: relative; width: 100%; overflow: hidden; border-radius: 13px; background: #192c24; }
 .guide-stage :is(video, svg, img) { position: absolute; display: block; }

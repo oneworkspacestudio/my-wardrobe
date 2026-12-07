@@ -1,0 +1,5 @@
+Page CaptureSources variant=embedded
+  Stack variant=capture-sources
+    Field value=$camera
+    Field value=$library
+    Field value=$device
