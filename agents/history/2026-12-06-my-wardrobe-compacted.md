@@ -33,3 +33,20 @@ Native browser tests upgraded a preview.1 database and checked the live
 guide with a synthetic camera, library alignment, transparency, saved avatar
 selection, setting persistence, cross-account isolation and removal. Phone
 viewports were reviewed in Chrome. No physical camera or owner data was used.
+
+## Photo library recovery and DeepSeek
+
+Preview.3 keeps Add garment open when the native file chooser emits its
+bubbling cancel event. The Photo library control now uses a direct file input.
+The preview.2 release reproduced the lost dialog under the new regression.
+Chromium and WebKit mobile emulation verified cancelling, reopening, selecting
+a T-shirt photo, alignment and saving, plus the existing Avatar and photo
+access checks. No physical phone was used.
+
+An opt-in DeepSeek Flash vision request adds a searchable photo description
+without overwriting the garment name or notes. DeepSeek and OpenAI use separate
+protected account keys. The existing worker processes queued requests and marks
+unconfirmed in-flight work interrupted at startup. A type change or deletion
+prevents stale description results from appearing. Schema 3 preserves older
+garments and settings. The provider request and result were tested with a mocked
+transport, with no real API key or paid call.

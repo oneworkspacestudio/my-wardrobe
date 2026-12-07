@@ -71,7 +71,38 @@ try {
   await page.getByRole('button', {name: 'Add garment'}).click();
   const dialog = page.getByRole('dialog', {name: 'Add garment'});
   await dialog.getByLabel('Garment type').selectOption('tshirt');
-  await dialog.getByRole('button', {name: 'Open camera guide'}).click();
+  await dialog.getByLabel('Name or description').fill('Keep my capture open');
+  const [cancelled] = await Promise.all([
+    page.waitForEvent('filechooser'),
+    dialog.getByText('Photo library', {exact: true}).tap(),
+  ]);
+  await cancelled.element().dispatchEvent('cancel', {bubbles: true, cancelable: false});
+  await page.waitForFunction(() => document.querySelector('dialog[aria-label="Add garment"]')?.open);
+  assert.equal(await dialog.getByLabel('Garment type').inputValue(), 'tshirt');
+  assert.equal(await dialog.getByLabel('Name or description').inputValue(), 'Keep my capture open');
+  const [shirtPicker] = await Promise.all([
+    page.waitForEvent('filechooser'),
+    dialog.getByText('Photo library', {exact: true}).tap(),
+  ]);
+  const sample = await page.evaluate(() => {
+    const canvas = document.createElement('canvas');
+    canvas.width = 280;
+    canvas.height = 280;
+    const ctx = canvas.getContext('2d');
+    ctx.fillStyle = '#e9e4d9';
+    ctx.fillRect(0, 0, 280, 280);
+    ctx.fillStyle = '#658479';
+    ctx.fill(new Path2D('M80 49L115 30Q140 75 165 30L200 49 249 98 218 126 191 105 198 246 82 246 89 105 62 126 31 98Z'));
+    return canvas.toDataURL('image/jpeg').split(',')[1];
+  });
+  await shirtPicker.setFiles({name: 'synthetic-shirt.jpg', mimeType: 'image/jpeg', buffer: Buffer.from(sample, 'base64')});
+  await dialog.getByLabel('Zoom', {exact: true}).waitFor();
+  await dialog.getByRole('button', {name: 'Use cutout', exact: true}).click();
+  await dialog.getByText('Photo cutout ready for the fitting room').waitFor();
+  if (out) await page.screenshot({path: out + '/tshirt-from-library.png', fullPage: true});
+  assert.equal(await dialog.getByLabel('Garment type').inputValue(), 'tshirt');
+  assert.equal(await dialog.getByLabel('Name or description').inputValue(), 'Keep my capture open');
+  await dialog.getByRole('button', {name: 'Retake cutout'}).click();
   await page.waitForFunction(() => document.querySelector('.guide-stage video')?.videoWidth > 0);
   await page.evaluate(() => {window.guideTestVideo = document.querySelector('.guide-stage video').srcObject;});
   await dialog.locator('.guide-stage svg').waitFor();
@@ -94,7 +125,11 @@ try {
     ctx.fillStyle = '#fff'; ctx.fillRect(170, 0, 10, 400);
     return canvas.toDataURL('image/png').split(',')[1];
   });
-  await dialog.locator('input[type=file]').nth(1).setInputFiles({
+  const [picker] = await Promise.all([
+    page.waitForEvent('filechooser'),
+    dialog.getByText('Photo library', {exact: true}).tap(),
+  ]);
+  await picker.setFiles({
     name: 'synthetic-jeans.png', mimeType: 'image/png', buffer: Buffer.from(pattern, 'base64'),
   });
   await dialog.getByLabel('Zoom', {exact: true}).waitFor();
@@ -127,6 +162,18 @@ try {
   assert.equal(await page.locator('.avatar-stage svg image').count(), 0);
   assert.equal((await page.request.get(pathFor(top.id))).status(), 200);
 
+  await page.getByRole('button', {name: 'Settings', exact: true}).click();
+  await page.getByLabel('OpenAI API key', {exact: true}).fill('synthetic-openai-key');
+  await page.getByRole('button', {name: 'Save OpenAI key', exact: true}).click();
+  await page.getByText('OpenAI key saved.', {exact: true}).waitFor();
+  await page.getByLabel('DeepSeek API key', {exact: true}).fill('synthetic-deepseek-key');
+  await page.getByRole('button', {name: 'Save DeepSeek key', exact: true}).click();
+  await page.getByText('DeepSeek key saved.', {exact: true}).waitFor();
+  await page.reload();
+  const providers = await readWardrobe();
+  assert(providers.aiConfigured && providers.deepseekConfigured);
+  assert(!JSON.stringify(providers).includes('synthetic-deepseek-key'));
+
   const other = await browser.newContext();
   assert.equal((await other.request.get(pathFor(top.id))).status(), 401);
   const guestLogin = await other.request.post(endpoint('api/login'), {
@@ -134,19 +181,32 @@ try {
     data: {email: 'guest@example.test', password: 'Synthetic-Guest-Wardrobe-5829'},
   });
   assert.equal(guestLogin.status(), 200);
-  assert.equal((await (await other.request.get(endpoint('api/wardrobe'))).json()).photoCutouts, false);
+  const guest = await (await other.request.get(endpoint('api/wardrobe'))).json();
+  assert.equal(guest.photoCutouts, false);
+  assert.equal(guest.deepseekConfigured, false);
+  assert.equal(guest.aiConfigured, false);
   assert.equal((await other.request.get(pathFor(top.id))).status(), 404);
   await other.close();
 
   await page.getByRole('button', {name: 'Wardrobe', exact: true}).click();
+  await page.getByRole('button', {name: 'Add garment', exact: true}).click();
+  assert.equal(await dialog.getByRole('checkbox', {name: /Describe photo with DeepSeek/}).isChecked(), false);
+  await dialog.getByRole('button', {name: 'Close', exact: true}).click();
   await page.locator('.garment-card').filter({hasText: 'Guided T-shirt'}).click();
   const detail = page.getByRole('dialog');
+  await detail.getByRole('button', {name: 'Describe photo with DeepSeek', exact: true}).waitFor();
   await detail.getByRole('button', {name: 'Remove', exact: true}).click();
   await detail.getByRole('button', {name: 'Remove garment'}).click();
   await detail.waitFor({state: 'hidden'});
   assert.equal((await page.request.get(pathFor(top.id))).status(), 404);
+  await page.getByRole('button', {name: 'Settings', exact: true}).click();
+  await page.getByRole('button', {name: 'Remove DeepSeek key', exact: true}).click();
+  await page.getByText('DeepSeek key removed.', {exact: true}).waitFor();
+  const remaining = await readWardrobe();
+  assert(remaining.aiConfigured && !remaining.deepseekConfigured);
+  if (out) await page.screenshot({path: out + '/provider-settings-mobile.png', fullPage: true});
   assert.deepEqual(errors, []);
-  console.log('Guided camera and library cutouts, preview.1 migration, masks, avatar, settings persistence, isolation and removal passed.');
+  console.log('Photo library tap and cancellation, guided cutouts, older garments, avatar, separate provider settings, isolation and removal passed.');
 } finally {
   await browser.close();
 }

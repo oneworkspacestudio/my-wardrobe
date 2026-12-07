@@ -1,0 +1,5 @@
+Page ProviderSettings variant=embedded
+  Card variant=setting-card
+    Heading level=2 $title
+    Text $description
+    Field value=$form

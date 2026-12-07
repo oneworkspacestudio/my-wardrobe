@@ -5,13 +5,14 @@ import {Wardrobe} from './generated/Wardrobe';
 import {Avatar, garmentGuide} from './avatar';
 import {GuideCapture} from './guided-capture';
 import {CapturePreferences} from './generated/CapturePreferences';
+import {ProviderSettings} from './generated/ProviderSettings';
 import './style.css';
 
 type Kind = {id: string; label: string; layer: string};
-type Garment = {id: string; kind: string; name: string; note: string; color: string; created: string; scan: string; ai: string; hasCutout: boolean};
+type Garment = {id: string; kind: string; name: string; note: string; color: string; created: string; scan: string; ai: string; hasCutout: boolean; describe: string; photoDescription: string};
 type Outfit = {top: string; bottom: string; dress: string; tone: string};
 type Slot = 'top' | 'bottom' | 'dress';
-type State = {garments: Garment[]; kinds: Kind[]; outfit: Outfit; aiConfigured: boolean; photoCutouts: boolean; drive: boolean; workspace: string};
+type State = {garments: Garment[]; kinds: Kind[]; outfit: Outfit; aiConfigured: boolean; deepseekConfigured: boolean; photoCutouts: boolean; drive: boolean; workspace: string};
 type Session = {csrf: string; user: {id: string}};
 type Nav = 'wardrobe' | 'fitting' | 'settings';
 
@@ -20,6 +21,10 @@ const url = (route: string) => new URL(route, apiRoot).href;
 const statuses: Record<string, string> = {
   queued: 'Enhancement queued', working: 'Enhancing', failed: 'Enhancement failed',
   interrupted: 'Enhancement interrupted', disabled: 'Add an API key', ready: 'Enhanced',
+};
+const descriptionStatuses: Record<string, string> = {
+  queued: 'Description queued', working: 'Describing photo', failed: 'Description unavailable. Try again.',
+  interrupted: 'Description interrupted', disabled: 'Add a DeepSeek API key',
 };
 
 class APIError extends Error {
@@ -59,7 +64,12 @@ function textChange(set: (value: string) => void) {
 function Dialog({title, onClose, busy, children}: {title: string; onClose: () => void; busy: boolean; children: ReactNode}) {
   const ref = useRef<HTMLDialogElement>(null);
   useEffect(() => {ref.current?.showModal();}, []);
-  return h('dialog', {ref, 'aria-label': title, onCancel: (event: Event) => {event.preventDefault(); if (!busy) onClose();}},
+  return h('dialog', {ref, 'aria-label': title, onCancel: (event: Event) => {
+    // The native photo picker also emits a bubbling cancel event.
+    if (event.target !== ref.current) return;
+    event.preventDefault();
+    if (!busy) onClose();
+  }},
     h('div', {className: 'dialog-head'}, h('h2', null, title),
       h('button', {type: 'button', className: 'icon-button', onClick: onClose, disabled: busy, 'aria-label': 'Close'}, h(X, {size: 21}))),
     children);
@@ -86,12 +96,14 @@ async function preparePhoto(file: File): Promise<File> {
   } finally {image.close();}
 }
 
-function Capture({kinds, aiConfigured, photoCutouts, onSave, onClose}: {
-  kinds: Kind[]; aiConfigured: boolean; photoCutouts: boolean; onSave: (data: FormData) => Promise<void>; onClose: () => void;
+function Capture({kinds, aiConfigured, deepseekConfigured, photoCutouts, onSave, onClose}: {
+  kinds: Kind[]; aiConfigured: boolean; deepseekConfigured: boolean; photoCutouts: boolean;
+  onSave: (data: FormData) => Promise<void>; onClose: () => void;
 }) {
   const [kind, setKind] = useState('');
   const [name, setName] = useState('');
   const [enhance, setEnhance] = useState(false);
+  const [describe, setDescribe] = useState(false);
   const [file, setFile] = useState<File>();
   const [captured, setCaptured] = useState<{kind: string; file: File}>();
   const [guideSource, setGuideSource] = useState<'camera' | File>();
@@ -104,7 +116,6 @@ function Capture({kinds, aiConfigured, photoCutouts, onSave, onClose}: {
   const [added, setAdded] = useState(0);
   const [id, setID] = useState(() => crypto.randomUUID());
   const camera = useRef<HTMLInputElement>(null);
-  const gallery = useRef<HTMLInputElement>(null);
   useEffect(() => {
     const image = cutout ?? file;
     if (!image) {setPreview(''); return;}
@@ -131,12 +142,13 @@ function Capture({kinds, aiConfigured, photoCutouts, onSave, onClose}: {
     form.set('photo', file); form.set('id', id); form.set('kind', kind);
     if (cutout) form.set('cutout', cutout);
     form.set('name', name); form.set('enhance', String(enhance && aiConfigured));
+    form.set('describe', String(describe && deepseekConfigured));
     setError(''); setBusy(true);
     try {
       await onSave(form);
       if (keepOpen) {
         setAdded(added + 1); setFile(undefined); setCaptured(undefined); setName('');
-        setEnhance(false); setID(crypto.randomUUID());
+        setEnhance(false); setDescribe(false); setID(crypto.randomUUID());
         requestAnimationFrame(() => document.querySelector<HTMLButtonElement>('.capture-source')?.focus());
       } else onClose();
     } catch (err) {setError((err as Error).message);}
@@ -146,16 +158,18 @@ function Capture({kinds, aiConfigured, photoCutouts, onSave, onClose}: {
     value: kind, required: true, disabled: busy || !!guideSource,
     onChange: textChange(setKind),
   }, options(kinds, 'Choose a type')));
+  const pickingDisabled = busy || (photoCutouts && !kind);
   const cameraButtons = h('div', {className: 'actions split'},
     button(guide ? (preview ? 'Retake cutout' : 'Open camera guide') : (preview ? 'Retake' : 'Take photo'),
       () => guide ? setGuideSource('camera') : camera.current?.click(),
-      'secondary capture-source', h(Camera, {size: 17}), busy || (photoCutouts && !kind)),
-    button('Photo library', () => gallery.current?.click(), 'secondary', h(ImagePlus, {size: 17}), busy || (photoCutouts && !kind)));
+      'secondary capture-source', h(Camera, {size: 17}), pickingDisabled),
+    h('label', {className: 'button secondary file-picker', 'aria-disabled': pickingDisabled},
+      h(ImagePlus, {size: 17, 'aria-hidden': true}), 'Photo library',
+      h('input', {type: 'file', accept: 'image/*', disabled: pickingDisabled, 'aria-label': 'Photo library', onChange: choose})));
   const closeGuide = () => setGuideSource(undefined);
   return h(Dialog, {title: 'Add garment', onClose, busy, children: h('form', {className: 'dialog-body', onSubmit: (e: FormEvent) => {e.preventDefault(); void save(false);}},
     added > 0 ? h('p', {className: 'notice', role: 'status'}, h(Check, {size: 17}), `${added} saved. Ready for the next photo.`) : null,
     h('input', {type: 'file', accept: 'image/*', capture: 'environment', ref: camera, hidden: true, onChange: choose}),
-    h('input', {type: 'file', accept: 'image/*', ref: gallery, hidden: true, onChange: choose}),
     photoCutouts ? typeField : null,
     guideSource && guide
       ? h(GuideCapture, {guide, source: guideSource, onClose: closeGuide, onDone: photos => {
@@ -172,15 +186,18 @@ function Capture({kinds, aiConfigured, photoCutouts, onSave, onClose}: {
     field('Name or description (optional)', h('input', {value: name, placeholder: 'e.g. Olive cotton T-shirt', maxLength: 80, onChange: textChange(setName)})),
     aiConfigured ? h('label', {className: 'checkrow'}, h('input', {type: 'checkbox', checked: enhance, onChange: (e: ChangeEvent<HTMLInputElement>) => setEnhance(e.currentTarget.checked)}),
       h('span', null, 'Enhance with AI', h('small', null, 'Sends this photo to OpenAI using your key.'))) : null,
+    deepseekConfigured ? h('label', {className: 'checkrow'}, h('input', {type: 'checkbox', checked: describe, onChange: (e: ChangeEvent<HTMLInputElement>) => setDescribe(e.currentTarget.checked)}),
+      h('span', null, 'Describe photo with DeepSeek', h('small', null, 'Sends this photo to DeepSeek using your key.'))) : null,
     error ? h('p', {className: 'error', role: 'alert'}, error) : null,
     h('div', {className: 'actions split'},
       h('button', {type: 'submit', className: 'button primary', disabled: busy || !kind || !file || !!guideSource}, busy ? h(LoaderCircle, {className: 'spin', size: 17}) : null, 'Save garment'),
       button('Save & add another', () => void save(true), 'secondary', null, busy || !kind || !file || !!guideSource)))});
 }
 
-function Detail({garment, kinds, aiConfigured, onClose, onEdit, onRemove, onEnhance}: {
-  garment: Garment; kinds: Kind[]; aiConfigured: boolean; onClose: () => void;
-  onEdit: (fields: object) => Promise<void>; onRemove: () => Promise<void>; onEnhance: () => Promise<void>;
+function Detail({garment, kinds, aiConfigured, deepseekConfigured, onClose, onEdit, onRemove, onEnhance, onDescribe}: {
+  garment: Garment; kinds: Kind[]; aiConfigured: boolean; deepseekConfigured: boolean; onClose: () => void;
+  onEdit: (fields: object) => Promise<void>; onRemove: () => Promise<void>;
+  onEnhance: () => Promise<void>; onDescribe: () => Promise<void>;
 }) {
   const [name, setName] = useState(garment.name);
   const [kind, setKind] = useState(garment.kind);
@@ -204,6 +221,9 @@ function Detail({garment, kinds, aiConfigured, onClose, onEdit, onRemove, onEnha
       field('Avatar colour', h('input', {type: 'color', value: color, onChange: textChange(setColor)}))),
     field('Name', h('input', {value: name, maxLength: 80, onChange: textChange(setName)})),
     field('Notes', h('textarea', {value: note, maxLength: 400, rows: 2, onChange: textChange(setNote)})),
+    garment.photoDescription ? h('div', {className: 'photo-description'},
+      h('h3', null, 'DeepSeek description'), h('p', null, garment.photoDescription)) : null,
+    descriptionStatuses[garment.describe] ? h('p', {className: 'subtle', role: 'status'}, descriptionStatuses[garment.describe]) : null,
     statuses[garment.ai] ? h('p', {className: 'subtle', role: 'status'}, statuses[garment.ai]) : null,
     error ? h('p', {className: 'error', role: 'alert'}, error) : null,
     remove ? h('div', {className: 'notice confirm'},
@@ -214,11 +234,36 @@ function Detail({garment, kinds, aiConfigured, onClose, onEdit, onRemove, onEnha
         h('button', {type: 'submit', className: 'button primary', disabled: busy || !kind}, 'Save changes'),
         aiConfigured && ['off', 'failed', 'interrupted', 'disabled'].includes(garment.ai)
           ? button('Enhance with OpenAI', () => void action(onEnhance, false), 'secondary', h(Sparkles, {size: 17}), busy) : null,
+        deepseekConfigured && ['off', 'failed', 'interrupted', 'disabled'].includes(garment.describe)
+          ? button('Describe photo with DeepSeek', () => void action(onDescribe, false), 'secondary', h(Sparkles, {size: 17}), busy) : null,
         button('Remove', () => setRemove(true), 'text-button', null, busy)))});
 }
 
+function ProviderKey({name, title, description, configured, onSave}: {
+  name: string; title: string; description: string; configured: boolean; onSave: (key: string) => Promise<void>;
+}) {
+  const [key, setKey] = useState('');
+  const [busy, setBusy] = useState(false);
+  const [message, setMessage] = useState('');
+  async function save(value: string) {
+    setMessage(''); setBusy(true);
+    try {await onSave(value); setKey(''); setMessage(value ? name + ' key saved.' : name + ' key removed.');}
+    catch (err) {setMessage((err as Error).message);}
+    finally {setBusy(false);}
+  }
+  const form = h('form', {className: 'provider-form', onSubmit: (e: FormEvent) => {e.preventDefault(); void save(key);}},
+    field(configured ? 'Replace ' + name + ' API key' : name + ' API key',
+      h('input', {type: 'password', value: key, autoComplete: 'new-password', maxLength: 512, onChange: textChange(setKey)})),
+    h('div', {className: 'actions wrap'},
+      h('button', {type: 'submit', className: 'button primary', disabled: busy || !key.trim()}, 'Save ' + name + ' key'),
+      configured ? button('Remove ' + name + ' key', () => void save(''), 'secondary', null, busy) : null),
+    h('p', {role: 'status', className: 'subtle'}, message || (configured ? 'Key saved' : 'No key saved')));
+  return h(ProviderSettings, {onAction: () => {}, data: {title, description, form}});
+}
+
 function Settings({state, onKey, onPhotoCutouts}: {
-  state: State; onKey: (key: string) => Promise<void>; onPhotoCutouts: (enabled: boolean) => Promise<void>;
+  state: State; onKey: (provider: 'openai' | 'deepseek', key: string) => Promise<void>;
+  onPhotoCutouts: (enabled: boolean) => Promise<void>;
 }) {
   const [savingCutouts, setSavingCutouts] = useState(false);
   const [cutoutMessage, setCutoutMessage] = useState('');
@@ -227,15 +272,6 @@ function Settings({state, onKey, onPhotoCutouts}: {
     try {await onPhotoCutouts(enabled);}
     catch (e) {setCutoutMessage((e as Error).message);}
     finally {setSavingCutouts(false);}
-  }
-  const [key, setKey] = useState('');
-  const [busy, setBusy] = useState(false);
-  const [message, setMessage] = useState('');
-  async function save(value: string) {
-    setMessage(''); setBusy(true);
-    try {await onKey(value); setKey(''); setMessage(value ? 'Image API key saved.' : 'Image API key removed.');}
-    catch (err) {setMessage((err as Error).message);}
-    finally {setBusy(false);}
   }
   return h('div', {className: 'settings-cards'},
     h(CapturePreferences, {onAction: () => {}, data: {
@@ -249,13 +285,12 @@ function Settings({state, onKey, onPhotoCutouts}: {
       h('div', {className: 'setting-heading'}, h(Cloud, {size: 20}), h('h2', null, 'Photo storage')),
       h('p', null, state.drive ? 'Your garment photos are in the private My Wardrobe Photos source in My Drive.' : 'This local preview stores photos in its private data folder.'),
       state.drive ? h('a', {href: new URL('/drive/', state.workspace).href, className: 'button secondary'}, 'Open My Drive') : null),
-    h('form', {className: 'setting-card', onSubmit: (e: FormEvent) => {e.preventDefault(); void save(key);}},
-      h('div', {className: 'setting-heading'}, h(Sparkles, {size: 20}), h('h2', null, 'AI photo enhancement')),
-      h('p', null, 'When you request enhancement, OpenAI receives that garment photo and may charge your API account. Your original stays in your wardrobe.'),
-      field(state.aiConfigured ? 'Replace OpenAI API key' : 'OpenAI API key', h('input', {type: 'password', value: key, autoComplete: 'new-password', maxLength: 512, onChange: textChange(setKey)})),
-      h('div', {className: 'actions'}, h('button', {type: 'submit', className: 'button primary', disabled: busy || !key.trim()}, 'Save key'),
-        state.aiConfigured ? button('Remove key', () => void save(''), 'secondary', null, busy) : null),
-      h('p', {role: 'status', className: 'subtle'}, message || (state.aiConfigured ? 'Key saved securely on the server.' : 'Enhancement is off.'))));
+    h(ProviderKey, {name: 'DeepSeek', title: 'DeepSeek photo descriptions', configured: state.deepseekConfigured,
+      description: 'Use DeepSeek to describe a garment’s colour, pattern and details. DeepSeek receives the selected photo when you request a description and may charge your API account.',
+      onSave: (key: string) => onKey('deepseek', key)}),
+    h(ProviderKey, {name: 'OpenAI', title: 'OpenAI photo enhancement', configured: state.aiConfigured,
+      description: 'When you request enhancement, OpenAI receives the selected garment photo and may charge your API account. Your original stays in your wardrobe.',
+      onSave: (key: string) => onKey('openai', key)}));
 }
 
 function App() {
@@ -305,7 +340,8 @@ function App() {
       document.removeEventListener('visibilitychange', resume);
     };
   }, [session]);
-  const processing = state?.garments.some(g => g.ai === 'queued' || g.ai === 'working' || g.scan === 'queued');
+  const processing = state?.garments.some(g => g.ai === 'queued' || g.ai === 'working' ||
+    g.describe === 'queued' || g.describe === 'working' || g.scan === 'queued');
   useEffect(() => {
     if (!session || !processing) return;
     let active = true;
@@ -324,7 +360,7 @@ function App() {
   const kinds = state?.kinds ?? [];
   const kindMap = new Map(kinds.map(k => [k.id, k]));
   const shown = all.filter(g => (filter === 'all' || kindMap.get(g.kind)?.layer === filter) &&
-    (g.name + ' ' + g.note + ' ' + (kindMap.get(g.kind)?.label ?? '')).toLowerCase().includes(search.trim().toLowerCase()));
+    [g.name, g.note, g.photoDescription, kindMap.get(g.kind)?.label].join(' ').toLowerCase().includes(search.trim().toLowerCase()));
   const controls = h('div', {className: 'filterbar'},
     h('div', {className: 'filters', 'aria-label': 'Garment filters'},
       ...[['all', 'All'], ['top', 'Tops'], ['bottom', 'Bottoms'], ['dress', 'Dresses & coats'], ['other', 'Other']].map(([v, label]) =>
@@ -383,12 +419,15 @@ function App() {
     catch (e) {recover(e);}
   };
   const close = () => setModal('');
-  const dialog = modal === 'add' ? h(Capture, {kinds, aiConfigured: state?.aiConfigured ?? false, photoCutouts: state?.photoCutouts ?? false, onClose: close,
+  const dialog = modal === 'add' ? h(Capture, {kinds, aiConfigured: state?.aiConfigured ?? false,
+    deepseekConfigured: state?.deepseekConfigured ?? false, photoCutouts: state?.photoCutouts ?? false, onClose: close,
     onSave: async (form: FormData) => {await handleWrite('api/garments', 'POST', form); setMessage('Garment saved');}}) :
-    garment ? h(Detail, {key: garment.id, garment, kinds, aiConfigured: state?.aiConfigured ?? false, onClose: close,
+    garment ? h(Detail, {key: garment.id, garment, kinds, aiConfigured: state?.aiConfigured ?? false,
+      deepseekConfigured: state?.deepseekConfigured ?? false, onClose: close,
       onEdit: fields => handleWrite('api/garments/' + garment.id, 'PUT', fields),
       onRemove: () => handleWrite('api/garments/' + garment.id, 'DELETE'),
-      onEnhance: () => handleWrite('api/garments/' + garment.id + '/enhance', 'POST')}) : null;
+      onEnhance: () => handleWrite('api/garments/' + garment.id + '/enhance', 'POST'),
+      onDescribe: () => handleWrite('api/garments/' + garment.id + '/describe', 'POST')}) : null;
 
   const signIn = loading ? h('p', {role: 'status'}, 'Opening your wardrobeâ€¦') :
     h('div', {className: 'actions wrap'},
@@ -405,7 +444,7 @@ function App() {
     emptyMessage: all.length ? 'Try a different filter or search.' : 'Take a photo and choose a garment type to start your collection.',
     avatar, slots, dialog, toast: h('div', null, toast, modal === 'local' && !session ? h(LocalLogin, {onClose: close, onSuccess: boot}) : null), signIn,
     settingsForm: state ? h(Settings, {
-      state, onKey: (key: string) => handleWrite('api/provider', 'PUT', {key}),
+      state, onKey: (provider: 'openai' | 'deepseek', key: string) => handleWrite('api/provider', 'PUT', {provider, key}),
       onPhotoCutouts: (photoCutouts: boolean) => handleWrite('api/preferences', 'PUT', {photoCutouts}),
     }) : null,
   }, onAction: (action: string) => {

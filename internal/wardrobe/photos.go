@@ -144,7 +144,7 @@ func description(kind Kind, name, note string) (string, string, bool) {
 
 type capture struct {
 	id, kind, name, note string
-	enhance              bool
+	enhance, describe    bool
 	photo, cutout        []byte
 }
 
@@ -186,6 +186,8 @@ func readCapture(reader *multipart.Reader) (capture, error) {
 			in.note = string(data)
 		case "enhance":
 			in.enhance = string(data) == "true"
+		case "describe":
+			in.describe = string(data) == "true"
 		case "photo":
 			in.photo = data
 		case "cutout":
@@ -279,6 +281,14 @@ func (a *App) add(w http.ResponseWriter, r *http.Request) {
 		}
 		aiStatus = "queued"
 	}
+	describeStatus := "off"
+	if in.describe {
+		if a.descriptionKey(account) == "" {
+			apphost.Problem(w, 409, "Add your DeepSeek API key or save without a description")
+			return
+		}
+		describeStatus = "queued"
+	}
 	drive, err := a.accountDrive(account, true)
 	if err != nil {
 		apphost.Problem(w, 503, "Could not open your My Drive photo folder")
@@ -298,8 +308,8 @@ func (a *App) add(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	_, err = a.h.DB.Exec(`INSERT INTO garments(account,id,kind,name,note,created,ai,cutout_kind) VALUES(?,?,?,?,?,?,?,?)`,
-		account, in.id, kind.ID, name, note, time.Now().UTC().Format(time.RFC3339Nano), aiStatus, cutoutKind)
+	_, err = a.h.DB.Exec(`INSERT INTO garments(account,id,kind,name,note,created,ai,cutout_kind,describe) VALUES(?,?,?,?,?,?,?,?,?)`,
+		account, in.id, kind.ID, name, note, time.Now().UTC().Format(time.RFC3339Nano), aiStatus, cutoutKind, describeStatus)
 	if err != nil {
 		drive.Remove(file)
 		if cutoutKind != "" {

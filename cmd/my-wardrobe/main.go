@@ -11,7 +11,7 @@ import (
 	"github.com/oneworkspacestudio/one-workspace/pkg/apphost"
 )
 
-var version = "0.1.0-preview.2"
+var version = "0.1.0-preview.3"
 
 func run() error {
 	hasData := false
@@ -27,7 +27,7 @@ func run() error {
 	}
 	return apphost.Main(apphost.Config{
 		ID: "wardrobe", Name: "My Wardrobe", Version: version, Listen: "127.0.0.1:9051", MediaCapture: true,
-		RestoreFiles: []string{"image-provider.json", "photos"},
+		RestoreFiles: []string{"image-provider.json", "deepseek-provider.json", "photos"},
 	}, webui.Files(), func(h *apphost.Host) (apphost.Application, error) {
 		root := os.Getenv("MYWARDROBE_DRIVE_ROOT")
 		if root == "" {

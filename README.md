@@ -20,7 +20,17 @@ The fitting room uses cutouts when available. Older captures and other
 garment types keep their illustrated layers. Turn the setting off to switch
 back to illustrations.
 
-## Optional AI enhancement
+## Optional AI tools
+
+Add a DeepSeek key under **Settings** to request a description of a garment’s
+visible colour, pattern and details. Choose **Describe photo with DeepSeek**
+when adding a garment or when viewing one you already saved. Descriptions
+appear in the garment details and are included in search. Your own name and
+notes stay in place.
+
+Description requests send the selected photo to DeepSeek using your key and
+may incur API charges. API keys are stored separately in the server’s
+protected settings. [DeepSeek Vision API](https://api-docs.deepseek.com/guides/vision/)
 
 Add an OpenAI API key under **Settings**, then opt in on each photo you want enhanced. The photo is sent to OpenAI using your key, which can incur API charges. You can keep adding garments while the server prepares the enhanced image. The underlying capture stays available and you can switch between both versions. API keys stay in the server's protected settings.
 

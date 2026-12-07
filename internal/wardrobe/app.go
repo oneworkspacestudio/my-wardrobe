@@ -34,17 +34,31 @@ CREATE TABLE preferences (
 );
 `
 
+const photoDescriptionSchema = `
+ALTER TABLE garments ADD COLUMN describe TEXT NOT NULL DEFAULT 'off';
+ALTER TABLE garments ADD COLUMN photo_description TEXT NOT NULL DEFAULT '';
+CREATE INDEX wardrobe_descriptions ON garments (deleted, describe, created);
+`
+
 func migrate(h *apphost.Host) error {
 	var current int
 	if err := h.DB.QueryRow("SELECT coalesce(max(version),0) FROM host_migrations").Scan(&current); err != nil {
 		return err
 	}
-	if current == 0 {
-		if err := h.Migrate(1, schema); err != nil {
+	migrations := []string{schema, photoCutoutSchema, photoDescriptionSchema}
+	if current > len(migrations) {
+		return errors.New("app data needs a newer executable; restore a compatible backup to downgrade")
+	}
+	for index, migration := range migrations {
+		version := index + 1
+		if current >= version {
+			continue
+		}
+		if err := h.Migrate(version, migration); err != nil {
 			return err
 		}
 	}
-	return h.Migrate(2, photoCutoutSchema)
+	return nil
 }
 
 var idPattern = regexp.MustCompile(`^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$`)
@@ -74,15 +88,17 @@ func kindFor(id string) (Kind, bool) {
 }
 
 type Garment struct {
-	ID        string `json:"id"`
-	Kind      string `json:"kind"`
-	Name      string `json:"name"`
-	Note      string `json:"note"`
-	Color     string `json:"color"`
-	Created   string `json:"created"`
-	Scan      string `json:"scan"`
-	AI        string `json:"ai"`
-	HasCutout bool   `json:"hasCutout"`
+	ID               string `json:"id"`
+	Kind             string `json:"kind"`
+	Name             string `json:"name"`
+	Note             string `json:"note"`
+	Color            string `json:"color"`
+	Created          string `json:"created"`
+	Scan             string `json:"scan"`
+	AI               string `json:"ai"`
+	HasCutout        bool   `json:"hasCutout"`
+	Describe         string `json:"describe"`
+	PhotoDescription string `json:"photoDescription"`
 }
 
 type Outfit struct {
@@ -100,7 +116,9 @@ type App struct {
 	mutate                   sync.Mutex
 	credentials              sync.RWMutex
 	keys                     map[string]string
+	descriptionKeys          map[string]string
 	keyPath                  string
+	descriptionKeyPath       string
 	scanWake, aiWake         chan struct{}
 }
 
@@ -116,8 +134,10 @@ func New(h *apphost.Host, drive, guardURL, guardToken string) (*App, error) {
 	a := &App{
 		h: h, drive: root, guardURL: guardURL, guardToken: guardToken,
 		guardClient: boundedClient(8 * time.Second), imageClient: boundedClient(160 * time.Second),
-		keyPath: h.Config.Data + string(os.PathSeparator) + "image-provider.json",
-		keys:    map[string]string{}, scanWake: make(chan struct{}, 1), aiWake: make(chan struct{}, 1),
+		keyPath:            h.Config.Data + string(os.PathSeparator) + "image-provider.json",
+		descriptionKeyPath: h.Config.Data + string(os.PathSeparator) + "deepseek-provider.json",
+		keys:               map[string]string{}, descriptionKeys: map[string]string{},
+		scanWake: make(chan struct{}, 1), aiWake: make(chan struct{}, 1),
 	}
 	if err := apphost.LoadPrivateSetting(a.keyPath, &a.keys); err != nil && !errors.Is(err, os.ErrNotExist) {
 		return nil, err
@@ -125,18 +145,23 @@ func New(h *apphost.Host, drive, guardURL, guardToken string) (*App, error) {
 	if a.keys == nil {
 		a.keys = map[string]string{}
 	}
-	h.BackupPaths = append(h.BackupPaths, "image-provider.json")
+	if err := apphost.LoadPrivateSetting(a.descriptionKeyPath, &a.descriptionKeys); err != nil && !errors.Is(err, os.ErrNotExist) {
+		return nil, err
+	}
+	h.BackupPaths = append(h.BackupPaths, "image-provider.json", "deepseek-provider.json")
 	// A provider call interrupted by a process exit may already have incurred a charge.
 	// Ask the user before issuing it again. Local scans can safely resume.
 	if _, err := h.DB.Exec(`UPDATE garments SET scan='queued' WHERE scan='working';
-		UPDATE garments SET ai='interrupted' WHERE ai='working';`); err != nil {
+		UPDATE garments SET ai='interrupted' WHERE ai='working';
+		UPDATE garments SET describe='interrupted' WHERE describe='working';`); err != nil {
 		return nil, err
 	}
 	for pattern, fn := range map[string]http.HandlerFunc{
 		"GET /api/wardrobe": a.state, "POST /api/garments": a.add,
 		"PUT /api/garments/{id}": a.edit, "DELETE /api/garments/{id}": a.remove,
 		"GET /api/garments/{id}/photo": a.photo, "POST /api/garments/{id}/enhance": a.queueAI,
-		"PUT /api/outfit": a.putOutfit, "PUT /api/provider": a.setKey,
+		"POST /api/garments/{id}/describe": a.queueDescription,
+		"PUT /api/outfit":                  a.putOutfit, "PUT /api/provider": a.setKey,
 		"PUT /api/preferences": a.putPreferences,
 	} {
 		h.Mux.HandleFunc(pattern, h.Require(fn))
@@ -156,7 +181,7 @@ func boundedClient(timeout time.Duration) *http.Client {
 func (a *App) state(w http.ResponseWriter, r *http.Request) {
 	account := accountKey(apphost.Current(r).User)
 	items := []Garment{}
-	rows, err := a.h.DB.QueryContext(r.Context(), `SELECT id,kind,name,note,color,created,scan,ai,cutout_kind=kind
+	rows, err := a.h.DB.QueryContext(r.Context(), `SELECT id,kind,name,note,color,created,scan,ai,cutout_kind=kind,describe,photo_description
 		FROM garments WHERE account=? AND deleted=0 ORDER BY created DESC,id`, account)
 	if err != nil {
 		a.h.DBError(w, err)
@@ -165,7 +190,7 @@ func (a *App) state(w http.ResponseWriter, r *http.Request) {
 	defer rows.Close()
 	for rows.Next() {
 		var g Garment
-		if err = rows.Scan(&g.ID, &g.Kind, &g.Name, &g.Note, &g.Color, &g.Created, &g.Scan, &g.AI, &g.HasCutout); err != nil {
+		if err = rows.Scan(&g.ID, &g.Kind, &g.Name, &g.Note, &g.Color, &g.Created, &g.Scan, &g.AI, &g.HasCutout, &g.Describe, &g.PhotoDescription); err != nil {
 			a.h.DBError(w, err)
 			return
 		}
@@ -191,7 +216,7 @@ func (a *App) state(w http.ResponseWriter, r *http.Request) {
 	}
 	apphost.JSON(w, 200, map[string]any{
 		"photoCutouts": photoCutouts, "garments": items, "kinds": kinds, "outfit": outfit,
-		"aiConfigured": a.key(account) != "", "drive": a.guardURL != "",
+		"aiConfigured": a.key(account) != "", "deepseekConfigured": a.descriptionKey(account) != "", "drive": a.guardURL != "",
 		"workspace": a.h.Config.WorkspaceURL,
 	})
 }
@@ -241,8 +266,10 @@ func (a *App) edit(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	defer tx.Rollback()
-	result, err := tx.ExecContext(ctx, `UPDATE garments SET kind=?,name=?,note=?,color=?,scan='ready'
-		WHERE account=? AND id=? AND deleted=0`, kind.ID, name, note, in.Color, account, id)
+	result, err := tx.ExecContext(ctx, `UPDATE garments SET kind=?,name=?,note=?,color=?,scan='ready',
+		describe=CASE WHEN kind<>? THEN 'off' ELSE describe END,
+		photo_description=CASE WHEN kind<>? THEN '' ELSE photo_description END
+		WHERE account=? AND id=? AND deleted=0`, kind.ID, name, note, in.Color, kind.ID, kind.ID, account, id)
 	if !a.updated(w, result, err) {
 		return
 	}

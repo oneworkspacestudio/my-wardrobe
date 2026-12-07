@@ -65,7 +65,7 @@ func (a *App) scanOne(ctx context.Context) bool {
 	} else if !errors.Is(err, os.ErrNotExist) {
 		return false
 	}
-	_, err = a.h.DB.ExecContext(ctx, "UPDATE garments SET deleted=2,ai='off' WHERE account=? AND id=?", j.account, j.id)
+	_, err = a.h.DB.ExecContext(ctx, "UPDATE garments SET deleted=2,ai='off',describe='off',photo_description='' WHERE account=? AND id=?", j.account, j.id)
 	return err == nil
 }
 
@@ -97,8 +97,14 @@ func (a *App) key(account string) string {
 	return a.keys[account]
 }
 
+func (a *App) descriptionKey(account string) string {
+	a.credentials.RLock()
+	defer a.credentials.RUnlock()
+	return a.descriptionKeys[account]
+}
+
 func (a *App) setKey(w http.ResponseWriter, r *http.Request) {
-	var in struct{ Key string }
+	var in struct{ Key, Provider string }
 	if !apphost.Decode(w, r, &in) {
 		return
 	}
@@ -107,13 +113,21 @@ func (a *App) setKey(w http.ResponseWriter, r *http.Request) {
 		apphost.Problem(w, 400, "Enter a valid API key")
 		return
 	}
+	if in.Provider != "" && in.Provider != "openai" && in.Provider != "deepseek" {
+		apphost.Problem(w, 400, "Choose a supported AI provider")
+		return
+	}
 	a.mutate.Lock()
 	defer a.mutate.Unlock()
 	a.credentials.Lock()
 	defer a.credentials.Unlock()
 	account := accountKey(apphost.Current(r).User)
-	next := make(map[string]string, len(a.keys)+1)
-	for k, v := range a.keys {
+	keys, path := &a.keys, a.keyPath
+	if in.Provider == "deepseek" {
+		keys, path = &a.descriptionKeys, a.descriptionKeyPath
+	}
+	next := make(map[string]string, len(*keys)+1)
+	for k, v := range *keys {
 		next[k] = v
 	}
 	if in.Key == "" {
@@ -121,11 +135,11 @@ func (a *App) setKey(w http.ResponseWriter, r *http.Request) {
 	} else {
 		next[account] = in.Key
 	}
-	if err := apphost.SavePrivateSetting(a.keyPath, next); err != nil {
+	if err := apphost.SavePrivateSetting(path, next); err != nil {
 		a.h.DBError(w, err)
 		return
 	}
-	a.keys = next
+	*keys = next
 	wake(a.aiWake)
 	apphost.JSON(w, 200, map[string]bool{"configured": in.Key != ""})
 }
@@ -150,7 +164,12 @@ func (a *App) aiLoop(ctx context.Context) {
 	tick := time.NewTicker(4 * time.Second)
 	defer tick.Stop()
 	for ctx.Err() == nil {
-		for ctx.Err() == nil && a.enhanceOne(ctx) {
+		for ctx.Err() == nil {
+			enhanced := a.enhanceOne(ctx)
+			described := ctx.Err() == nil && a.describeOne(ctx)
+			if !enhanced && !described {
+				break
+			}
 		}
 		select {
 		case <-ctx.Done():
