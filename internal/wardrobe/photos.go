@@ -28,6 +28,8 @@ import (
 )
 
 const maxPhoto = 12 << 20
+const maxCutout = 5 << 20
+const cutoutExtension = ".cutout.png"
 
 var accountPattern = regexp.MustCompile(`^[0-9a-f]{64}$`)
 
@@ -143,7 +145,7 @@ func description(kind Kind, name, note string) (string, string, bool) {
 type capture struct {
 	id, kind, name, note string
 	enhance              bool
-	photo                []byte
+	photo, cutout        []byte
 }
 
 func readCapture(reader *multipart.Reader) (capture, error) {
@@ -165,6 +167,8 @@ func readCapture(reader *multipart.Reader) (capture, error) {
 		limit := int64(2000)
 		if field == "photo" {
 			limit = maxPhoto
+		} else if field == "cutout" {
+			limit = maxCutout
 		}
 		data, err := io.ReadAll(io.LimitReader(part, limit+1))
 		if err != nil || int64(len(data)) > limit {
@@ -184,6 +188,8 @@ func readCapture(reader *multipart.Reader) (capture, error) {
 			in.enhance = string(data) == "true"
 		case "photo":
 			in.photo = data
+		case "cutout":
+			in.cutout = data
 		default:
 			return in, errors.New("unexpected capture field")
 		}
@@ -201,7 +207,7 @@ func decodePhoto(data []byte, allowPNG bool) (image.Image, error) {
 }
 
 func (a *App) add(w http.ResponseWriter, r *http.Request) {
-	r.Body = http.MaxBytesReader(w, r.Body, maxPhoto+16_384)
+	r.Body = http.MaxBytesReader(w, r.Body, maxPhoto+maxCutout+16_384)
 	reader, err := r.MultipartReader()
 	if err != nil {
 		apphost.Problem(w, 400, "Choose a garment photo")
@@ -223,6 +229,16 @@ func (a *App) add(w http.ResponseWriter, r *http.Request) {
 	if err = jpeg.Encode(&normalized, img, &jpeg.Options{Quality: 88}); err != nil {
 		apphost.Problem(w, 400, "Could not prepare this photo")
 		return
+	}
+	var cutout []byte
+	var cutoutKind string
+	if len(in.cutout) > 0 {
+		cutout, err = prepareCutout(in.cutout, kind)
+		if err != nil {
+			apphost.Problem(w, 400, "Retake the photo in the guide for this garment type")
+			return
+		}
+		cutoutKind = kind.ID
 	}
 	user := apphost.Current(r).User
 	account := accountKey(user)
@@ -274,10 +290,21 @@ func (a *App) add(w http.ResponseWriter, r *http.Request) {
 		apphost.Problem(w, 503, "Could not save this photo to My Drive")
 		return
 	}
-	_, err = a.h.DB.Exec(`INSERT INTO garments(account,id,kind,name,note,created,ai) VALUES(?,?,?,?,?,?,?)`,
-		account, in.id, kind.ID, name, note, time.Now().UTC().Format(time.RFC3339Nano), aiStatus)
+	cutoutFile := in.id + cutoutExtension
+	if cutoutKind != "" {
+		if err = writePhoto(drive, cutoutFile, cutout); err != nil {
+			drive.Remove(file)
+			apphost.Problem(w, 503, "Could not save this cutout to My Drive")
+			return
+		}
+	}
+	_, err = a.h.DB.Exec(`INSERT INTO garments(account,id,kind,name,note,created,ai,cutout_kind) VALUES(?,?,?,?,?,?,?,?)`,
+		account, in.id, kind.ID, name, note, time.Now().UTC().Format(time.RFC3339Nano), aiStatus, cutoutKind)
 	if err != nil {
 		drive.Remove(file)
+		if cutoutKind != "" {
+			drive.Remove(cutoutFile)
+		}
 		a.h.DBError(w, err)
 		return
 	}
@@ -293,7 +320,8 @@ func (a *App) photo(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var ai string
-	if err := a.h.DB.QueryRowContext(r.Context(), "SELECT ai FROM garments WHERE account=? AND id=? AND deleted=0", account, id).Scan(&ai); err != nil {
+	var hasCutout bool
+	if err := a.h.DB.QueryRowContext(r.Context(), "SELECT ai, cutout_kind=kind FROM garments WHERE account=? AND id=? AND deleted=0", account, id).Scan(&ai, &hasCutout); err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
 			http.NotFound(w, r)
 		} else {
@@ -304,6 +332,12 @@ func (a *App) photo(w http.ResponseWriter, r *http.Request) {
 	ext, mime := ".jpg", "image/jpeg"
 	if r.URL.Query().Get("variant") == "enhanced" && ai == "ready" {
 		ext, mime = ".png", "image/png"
+	} else if r.URL.Query().Get("variant") == "cutout" {
+		if !hasCutout {
+			http.NotFound(w, r)
+			return
+		}
+		ext, mime = cutoutExtension, "image/png"
 	}
 	drive, err := a.accountDrive(account, false)
 	if err != nil {
@@ -346,6 +380,31 @@ func palette(img image.Image) string {
 	}
 	c := color.RGBA{R: uint8(best[0]*32 + 16), G: uint8(best[1]*32 + 16), B: uint8(best[2]*32 + 16), A: 255}
 	return fmt.Sprintf("#%02x%02x%02x", c.R, c.G, c.B)
+}
+
+// A guided frame uses the same dimensions and placement as the avatar layer.
+func prepareCutout(data []byte, kind Kind) ([]byte, error) {
+	height := 0
+	switch kind.Layer {
+	case "top":
+		height = 552
+	case "bottom":
+		height = 640
+	}
+	cfg, err := png.DecodeConfig(bytes.NewReader(data))
+	if err != nil || height == 0 || cfg.Width != 880 || cfg.Height != height {
+		return nil, errors.New("unexpected cutout frame")
+	}
+	img, err := png.Decode(bytes.NewReader(data))
+	if err != nil {
+		return nil, err
+	}
+	opaque, ok := img.(interface{ Opaque() bool })
+	if !ok || opaque.Opaque() {
+		return nil, errors.New("cutout requires transparency")
+	}
+	// Re-encode the pixels to discard metadata and trailing bytes.
+	return encodePNG(img)
 }
 
 func encodePNG(img image.Image) ([]byte, error) {

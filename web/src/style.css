@@ -132,3 +132,16 @@ dialog::backdrop { background: #1d342baa; }
   .empty { padding-block: 22px 24px; }
 }
 @media (prefers-reduced-motion: reduce) { .spin { animation: none; } }
+
+.capture-actions, .guided-capture { display: grid; gap: 10px; }
+.guided-capture > p { font-size: .9rem; }
+.guide-stage { position: relative; width: 100%; overflow: hidden; border-radius: 13px; background: #192c24; }
+.guide-stage :is(video, svg, img) { position: absolute; display: block; }
+.guide-stage :is(video, svg) { width: 100%; height: 100%; inset: 0; }
+.guide-stage video { object-fit: cover; }
+.guide-stage svg { pointer-events: none; }
+.guide-adjustments { display: grid; gap: 8px; }
+.guide-adjustments label { display: grid; grid-template-columns: 6.2rem minmax(0, 1fr); align-items: center; gap: 8px; font-size: .91rem; }
+.guide-adjustments input { width: 100%; min-height: 34px; accent-color: var(--green); }
+.guide-device { background: transparent; padding-block: 3px; justify-self: center; color: var(--green); }
+.page.embedded { min-height: 0; }

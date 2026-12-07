@@ -1,0 +1,7 @@
+Page GuidedCapture variant=embedded
+  Stack variant=guided-capture
+    Field value=$preview
+    Text $instruction
+    Field value=$adjust
+    Field value=$feedback
+    Field value=$controls

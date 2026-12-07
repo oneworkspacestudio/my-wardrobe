@@ -2,14 +2,16 @@ import {createElement as h, useEffect, useRef, useState, type ChangeEvent, type 
 import {createRoot} from 'react-dom/client';
 import {ArrowLeft, Camera, Check, Cloud, ImagePlus, LoaderCircle, Search, Sparkles, X} from 'lucide-react';
 import {Wardrobe} from './generated/Wardrobe';
-import {Avatar} from './avatar';
+import {Avatar, garmentGuide} from './avatar';
+import {GuideCapture} from './guided-capture';
+import {CapturePreferences} from './generated/CapturePreferences';
 import './style.css';
 
 type Kind = {id: string; label: string; layer: string};
-type Garment = {id: string; kind: string; name: string; note: string; color: string; created: string; scan: string; ai: string};
+type Garment = {id: string; kind: string; name: string; note: string; color: string; created: string; scan: string; ai: string; hasCutout: boolean};
 type Outfit = {top: string; bottom: string; dress: string; tone: string};
 type Slot = 'top' | 'bottom' | 'dress';
-type State = {garments: Garment[]; kinds: Kind[]; outfit: Outfit; aiConfigured: boolean; drive: boolean; workspace: string};
+type State = {garments: Garment[]; kinds: Kind[]; outfit: Outfit; aiConfigured: boolean; photoCutouts: boolean; drive: boolean; workspace: string};
 type Session = {csrf: string; user: {id: string}};
 type Nav = 'wardrobe' | 'fitting' | 'settings';
 
@@ -84,13 +86,18 @@ async function preparePhoto(file: File): Promise<File> {
   } finally {image.close();}
 }
 
-function Capture({kinds, aiConfigured, onSave, onClose}: {
-  kinds: Kind[]; aiConfigured: boolean; onSave: (data: FormData) => Promise<void>; onClose: () => void;
+function Capture({kinds, aiConfigured, photoCutouts, onSave, onClose}: {
+  kinds: Kind[]; aiConfigured: boolean; photoCutouts: boolean; onSave: (data: FormData) => Promise<void>; onClose: () => void;
 }) {
   const [kind, setKind] = useState('');
   const [name, setName] = useState('');
   const [enhance, setEnhance] = useState(false);
   const [file, setFile] = useState<File>();
+  const [captured, setCaptured] = useState<{kind: string; file: File}>();
+  const [guideSource, setGuideSource] = useState<'camera' | File>();
+  const guide = photoCutouts ? garmentGuide(kind, kinds.find(entry => entry.id === kind)?.layer ?? '') : undefined;
+  const cutout = captured?.kind === kind ? captured.file : undefined;
+  useEffect(() => {if (!guide) setGuideSource(undefined);}, [guide?.shape]);
   const [preview, setPreview] = useState('');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
@@ -99,53 +106,76 @@ function Capture({kinds, aiConfigured, onSave, onClose}: {
   const camera = useRef<HTMLInputElement>(null);
   const gallery = useRef<HTMLInputElement>(null);
   useEffect(() => {
-    if (!file) {setPreview(''); return;}
-    const temporary = URL.createObjectURL(file);
+    const image = cutout ?? file;
+    if (!image) {setPreview(''); return;}
+    const temporary = URL.createObjectURL(image);
     setPreview(temporary);
     return () => URL.revokeObjectURL(temporary);
-  }, [file]);
+  }, [file, cutout]);
   async function choose(e: ChangeEvent<HTMLInputElement>) {
     const chosen = e.currentTarget.files?.[0];
     e.currentTarget.value = '';
     if (!chosen) return;
     setError(''); setBusy(true);
-    try {setFile(await preparePhoto(chosen));}
+    try {
+      const photo = await preparePhoto(chosen);
+      if (guide) setGuideSource(photo);
+      else {setFile(photo); setCaptured(undefined);}
+    }
     catch (err) {setError(String((err as Error).message));}
     finally {setBusy(false);}
   }
   async function save(keepOpen: boolean) {
-    if (!file || !kind || busy) return;
+    if (!file || !kind || busy || guideSource) return;
     const form = new FormData();
     form.set('photo', file); form.set('id', id); form.set('kind', kind);
+    if (cutout) form.set('cutout', cutout);
     form.set('name', name); form.set('enhance', String(enhance && aiConfigured));
     setError(''); setBusy(true);
     try {
       await onSave(form);
       if (keepOpen) {
-        setAdded(added + 1); setFile(undefined); setName('');
+        setAdded(added + 1); setFile(undefined); setCaptured(undefined); setName('');
         setEnhance(false); setID(crypto.randomUUID());
         requestAnimationFrame(() => document.querySelector<HTMLButtonElement>('.capture-source')?.focus());
       } else onClose();
     } catch (err) {setError((err as Error).message);}
     finally {setBusy(false);}
   }
+  const typeField = field('Garment type', h('select', {
+    value: kind, required: true, disabled: busy || !!guideSource,
+    onChange: textChange(setKind),
+  }, options(kinds, 'Choose a type')));
+  const cameraButtons = h('div', {className: 'actions split'},
+    button(guide ? (preview ? 'Retake cutout' : 'Open camera guide') : (preview ? 'Retake' : 'Take photo'),
+      () => guide ? setGuideSource('camera') : camera.current?.click(),
+      'secondary capture-source', h(Camera, {size: 17}), busy || (photoCutouts && !kind)),
+    button('Photo library', () => gallery.current?.click(), 'secondary', h(ImagePlus, {size: 17}), busy || (photoCutouts && !kind)));
+  const closeGuide = () => setGuideSource(undefined);
   return h(Dialog, {title: 'Add garment', onClose, busy, children: h('form', {className: 'dialog-body', onSubmit: (e: FormEvent) => {e.preventDefault(); void save(false);}},
     added > 0 ? h('p', {className: 'notice', role: 'status'}, h(Check, {size: 17}), `${added} saved. Ready for the next photo.`) : null,
     h('input', {type: 'file', accept: 'image/*', capture: 'environment', ref: camera, hidden: true, onChange: choose}),
     h('input', {type: 'file', accept: 'image/*', ref: gallery, hidden: true, onChange: choose}),
-    preview ? h('img', {className: 'capture-preview', src: preview, alt: 'Garment to be saved'}) :
-      h('div', {className: 'capture-placeholder'}, h(Camera, {size: 29}), h('span', null, 'Lay the garment flat in good light')),
-    h('div', {className: 'actions split'},
-      button(preview ? 'Retake' : 'Take photo', () => camera.current?.click(), 'secondary capture-source', h(Camera, {size: 17}), busy),
-      button('Photo library', () => gallery.current?.click(), 'secondary', h(ImagePlus, {size: 17}), busy)),
-    field('Garment type', h('select', {value: kind, required: true, onChange: textChange(setKind)}, options(kinds, 'Choose a type'))),
+    photoCutouts ? typeField : null,
+    guideSource && guide
+      ? h(GuideCapture, {guide, source: guideSource, onClose: closeGuide, onDone: photos => {
+          setFile(photos.photo); setCaptured({kind, file: photos.cutout}); closeGuide();
+        }})
+      : h('div', {className: 'capture-actions'},
+          preview ? h('img', {className: 'capture-preview', src: preview, alt: cutout ? 'Photo cutout to be saved' : 'Garment to be saved'}) :
+            h('div', {className: 'capture-placeholder'}, h(Camera, {size: 29}), h('span', null,
+              photoCutouts && !kind ? 'Choose a type to open its camera guide' : 'Lay the garment flat in good light')),
+          cameraButtons,
+          guide ? button('Use device camera', () => camera.current?.click(), 'guide-device', undefined, busy) : null,
+          cutout ? h('p', {className: 'notice'}, h(Check, {size: 17}), 'Photo cutout ready for the fitting room') : null),
+    photoCutouts ? null : typeField,
     field('Name or description (optional)', h('input', {value: name, placeholder: 'e.g. Olive cotton T-shirt', maxLength: 80, onChange: textChange(setName)})),
     aiConfigured ? h('label', {className: 'checkrow'}, h('input', {type: 'checkbox', checked: enhance, onChange: (e: ChangeEvent<HTMLInputElement>) => setEnhance(e.currentTarget.checked)}),
       h('span', null, 'Enhance with AI', h('small', null, 'Sends this photo to OpenAI using your key.'))) : null,
     error ? h('p', {className: 'error', role: 'alert'}, error) : null,
     h('div', {className: 'actions split'},
-      h('button', {type: 'submit', className: 'button primary', disabled: busy || !kind || !file}, busy ? h(LoaderCircle, {className: 'spin', size: 17}) : null, 'Save garment'),
-      button('Save & add another', () => void save(true), 'secondary', null, busy || !kind || !file)))});
+      h('button', {type: 'submit', className: 'button primary', disabled: busy || !kind || !file || !!guideSource}, busy ? h(LoaderCircle, {className: 'spin', size: 17}) : null, 'Save garment'),
+      button('Save & add another', () => void save(true), 'secondary', null, busy || !kind || !file || !!guideSource)))});
 }
 
 function Detail({garment, kinds, aiConfigured, onClose, onEdit, onRemove, onEnhance}: {
@@ -187,7 +217,17 @@ function Detail({garment, kinds, aiConfigured, onClose, onEdit, onRemove, onEnha
         button('Remove', () => setRemove(true), 'text-button', null, busy)))});
 }
 
-function Settings({state, onKey}: {state: State; onKey: (key: string) => Promise<void>}) {
+function Settings({state, onKey, onPhotoCutouts}: {
+  state: State; onKey: (key: string) => Promise<void>; onPhotoCutouts: (enabled: boolean) => Promise<void>;
+}) {
+  const [savingCutouts, setSavingCutouts] = useState(false);
+  const [cutoutMessage, setCutoutMessage] = useState('');
+  async function changeCutouts(enabled: boolean) {
+    setSavingCutouts(true); setCutoutMessage('');
+    try {await onPhotoCutouts(enabled);}
+    catch (e) {setCutoutMessage((e as Error).message);}
+    finally {setSavingCutouts(false);}
+  }
   const [key, setKey] = useState('');
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState('');
@@ -198,6 +238,13 @@ function Settings({state, onKey}: {state: State; onKey: (key: string) => Promise
     finally {setBusy(false);}
   }
   return h('div', {className: 'settings-cards'},
+    h(CapturePreferences, {onAction: () => {}, data: {
+      toggle: h('label', {className: 'checkrow'}, h('input', {
+        type: 'checkbox', checked: state.photoCutouts, disabled: savingCutouts,
+        onChange: (event: ChangeEvent<HTMLInputElement>) => void changeCutouts(event.currentTarget.checked),
+      }), 'Use photo cutouts'),
+      feedback: cutoutMessage ? h('p', {className: 'error', role: 'alert'}, cutoutMessage) : null,
+    }}),
     h('article', {className: 'setting-card'},
       h('div', {className: 'setting-heading'}, h(Cloud, {size: 20}), h('h2', null, 'Photo storage')),
       h('p', null, state.drive ? 'Your garment photos are in the private My Wardrobe Photos source in My Drive.' : 'This local preview stores photos in its private data folder.'),
@@ -290,7 +337,12 @@ function App() {
       h('strong', null, g.name), h('span', {className: 'garment-type'}, h('i', {style: {backgroundColor: g.color}}), kindMap.get(g.kind)?.label ?? g.kind),
       statuses[g.ai] && g.ai !== 'ready' ? h('small', null, statuses[g.ai]) : null)));
   const outfit = state?.outfit ?? {top: '', bottom: '', dress: '', tone: 'warm'};
-  const selected = (slot: Slot) => all.find(g => g.id === outfit[slot]);
+  const selected = (slot: Slot) => {
+    const garment = all.find(g => g.id === outfit[slot]);
+    if (!garment) return;
+    const frame = state?.photoCutouts && garment.hasCutout ? garmentGuide(garment.kind, slot) : undefined;
+    return {...garment, cutout: frame ? {url: photoSrc(garment.id, 'cutout'), frame} : undefined};
+  };
   async function updateOutfit(next: Outfit) {
     if (!session || outfitBusy) return;
     setOutfitBusy(true);
@@ -301,9 +353,10 @@ function App() {
     } catch (e) {recover(e);}
     finally {setOutfitBusy(false);}
   }
+  const top = selected('top'), bottom = selected('bottom');
   const avatar = h('article', {className: 'avatar-card'},
-    h('div', {className: 'avatar-stage'}, h(Avatar, {tone: outfit.tone, top: selected('top'), bottom: selected('bottom'), dress: selected('dress')})),
-    h('p', {className: 'avatar-caption'}, 'Illustrated outfit preview'));
+    h('div', {className: 'avatar-stage'}, h(Avatar, {tone: outfit.tone, top, bottom, dress: selected('dress')})),
+    h('p', {className: 'avatar-caption'}, top?.cutout || bottom?.cutout ? 'Outfit with photo cutouts' : 'Illustrated outfit preview'));
   const slots = h('div', {className: 'slots'},
     h('h2', null, 'Build an outfit'),
     ...([['top','Top'], ['bottom','Bottom'], ['dress','Dress or coat']] as const).map(([slot,label]) => {
@@ -330,7 +383,7 @@ function App() {
     catch (e) {recover(e);}
   };
   const close = () => setModal('');
-  const dialog = modal === 'add' ? h(Capture, {kinds, aiConfigured: state?.aiConfigured ?? false, onClose: close,
+  const dialog = modal === 'add' ? h(Capture, {kinds, aiConfigured: state?.aiConfigured ?? false, photoCutouts: state?.photoCutouts ?? false, onClose: close,
     onSave: async (form: FormData) => {await handleWrite('api/garments', 'POST', form); setMessage('Garment saved');}}) :
     garment ? h(Detail, {key: garment.id, garment, kinds, aiConfigured: state?.aiConfigured ?? false, onClose: close,
       onEdit: fields => handleWrite('api/garments/' + garment.id, 'PUT', fields),
@@ -351,7 +404,10 @@ function App() {
     emptyTitle: all.length ? 'No matching garments' : 'Start with one garment',
     emptyMessage: all.length ? 'Try a different filter or search.' : 'Take a photo and choose a garment type to start your collection.',
     avatar, slots, dialog, toast: h('div', null, toast, modal === 'local' && !session ? h(LocalLogin, {onClose: close, onSuccess: boot}) : null), signIn,
-    settingsForm: state ? h(Settings, {state, onKey: (key: string) => handleWrite('api/provider', 'PUT', {key})}) : null,
+    settingsForm: state ? h(Settings, {
+      state, onKey: (key: string) => handleWrite('api/provider', 'PUT', {key}),
+      onPhotoCutouts: (photoCutouts: boolean) => handleWrite('api/preferences', 'PUT', {photoCutouts}),
+    }) : null,
   }, onAction: (action: string) => {
     if (action === 'add') setModal('add');
     if (['wardrobe', 'fitting', 'settings'].includes(action)) {setNav(action as Nav); window.scrollTo(0, 0);}

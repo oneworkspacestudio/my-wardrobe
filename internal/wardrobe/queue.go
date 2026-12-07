@@ -57,7 +57,7 @@ func (a *App) scanOne(ctx context.Context) bool {
 	root, err := a.accountDrive(j.account, false)
 	if err == nil {
 		defer root.Close()
-		for _, ext := range []string{".jpg", ".png"} {
+		for _, ext := range []string{".jpg", ".png", cutoutExtension} {
 			if err = root.Remove(j.id + ext); err != nil && !errors.Is(err, os.ErrNotExist) {
 				return false
 			}

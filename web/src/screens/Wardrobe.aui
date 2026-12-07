@@ -32,7 +32,7 @@ Page Wardrobe
         Section variant=collection
           Stack variant=section-intro
             Heading level=1 "Fitting room"
-            Text "See how colours and silhouettes work together on your avatar."
+            Text "Combine garments and preview the outfit on your avatar."
           Grid variant=fitting-layout
             Field value=$avatar
             Field value=$slots

@@ -1,0 +1,6 @@
+Page CapturePreferences variant=embedded
+  Card variant=setting-card
+    Heading level=2 "Photo cutouts"
+    Text "Frame tops and bottoms inside a guide. The fitting room uses the captured fabric, colour and print on your avatar."
+    Field value=$toggle
+    Field value=$feedback

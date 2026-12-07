@@ -4,9 +4,21 @@ Take a photo of a garment, choose its type, and save it to your digital wardrobe
 
 ## Open My Wardrobe
 
-My Wardrobe is an optional One Workspace app. Select it under **General** during setup or add it through **Updates**. It runs on your Workspace host and opens under **Apps → My Wardrobe**. Sign in with MyAccounts. Your photos appear in the private **My Wardrobe Photos** source in My Drive after your first capture.
+My Wardrobe is an optional One Workspace app. Select it under **General** during setup or add it through **Updates**. It runs on your Workspace host and opens under **Apps â†’ My Wardrobe**. Sign in with MyAccounts. Your photos appear in the private **My Wardrobe Photos** source in My Drive after your first capture.
 
 Take photos in good light with the garment laid flat. The app prepares a smaller, metadata-free copy of each photo and uses the centre to estimate a colour for the avatar. Tap a garment to edit the name, notes, type or avatar colour. The preview uses garment templates and shows colours and silhouettes. It gives no size or fit estimate.
+
+## Use photo cutouts in the fitting room
+
+Turn on **Use photo cutouts** in Settings. Select a top or bottom type when
+adding a garment and open the camera guide. Lay the garment flat, align it
+inside the outline, and take the photo. You can also align a library photo
+using zoom and position controls.
+
+Your wardrobe keeps the regular photo and a transparent cutout in My Drive.
+The fitting room uses cutouts when available. Older captures and other
+garment types keep their illustrated layers. Turn the setting off to switch
+back to illustrations.
 
 ## Optional AI enhancement
 

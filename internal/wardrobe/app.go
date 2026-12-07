@@ -27,6 +27,26 @@ CREATE TABLE outfit (
 );
 `
 
+const photoCutoutSchema = `
+ALTER TABLE garments ADD COLUMN cutout_kind TEXT NOT NULL DEFAULT '';
+CREATE TABLE preferences (
+ account TEXT PRIMARY KEY, photo_cutouts INTEGER NOT NULL CHECK(photo_cutouts IN (0,1))
+);
+`
+
+func migrate(h *apphost.Host) error {
+	var current int
+	if err := h.DB.QueryRow("SELECT coalesce(max(version),0) FROM host_migrations").Scan(&current); err != nil {
+		return err
+	}
+	if current == 0 {
+		if err := h.Migrate(1, schema); err != nil {
+			return err
+		}
+	}
+	return h.Migrate(2, photoCutoutSchema)
+}
+
 var idPattern = regexp.MustCompile(`^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$`)
 var colorPattern = regexp.MustCompile(`^#[a-fA-F0-9]{6}$`)
 
@@ -54,14 +74,15 @@ func kindFor(id string) (Kind, bool) {
 }
 
 type Garment struct {
-	ID      string `json:"id"`
-	Kind    string `json:"kind"`
-	Name    string `json:"name"`
-	Note    string `json:"note"`
-	Color   string `json:"color"`
-	Created string `json:"created"`
-	Scan    string `json:"scan"`
-	AI      string `json:"ai"`
+	ID        string `json:"id"`
+	Kind      string `json:"kind"`
+	Name      string `json:"name"`
+	Note      string `json:"note"`
+	Color     string `json:"color"`
+	Created   string `json:"created"`
+	Scan      string `json:"scan"`
+	AI        string `json:"ai"`
+	HasCutout bool   `json:"hasCutout"`
 }
 
 type Outfit struct {
@@ -84,7 +105,7 @@ type App struct {
 }
 
 func New(h *apphost.Host, drive, guardURL, guardToken string) (*App, error) {
-	if err := h.Migrate(1, schema); err != nil {
+	if err := migrate(h); err != nil {
 		return nil, err
 	}
 	root, err := openDrive(drive, h.Config.Issuer, guardURL, guardToken)
@@ -116,6 +137,7 @@ func New(h *apphost.Host, drive, guardURL, guardToken string) (*App, error) {
 		"PUT /api/garments/{id}": a.edit, "DELETE /api/garments/{id}": a.remove,
 		"GET /api/garments/{id}/photo": a.photo, "POST /api/garments/{id}/enhance": a.queueAI,
 		"PUT /api/outfit": a.putOutfit, "PUT /api/provider": a.setKey,
+		"PUT /api/preferences": a.putPreferences,
 	} {
 		h.Mux.HandleFunc(pattern, h.Require(fn))
 	}
@@ -134,7 +156,7 @@ func boundedClient(timeout time.Duration) *http.Client {
 func (a *App) state(w http.ResponseWriter, r *http.Request) {
 	account := accountKey(apphost.Current(r).User)
 	items := []Garment{}
-	rows, err := a.h.DB.QueryContext(r.Context(), `SELECT id,kind,name,note,color,created,scan,ai
+	rows, err := a.h.DB.QueryContext(r.Context(), `SELECT id,kind,name,note,color,created,scan,ai,cutout_kind=kind
 		FROM garments WHERE account=? AND deleted=0 ORDER BY created DESC,id`, account)
 	if err != nil {
 		a.h.DBError(w, err)
@@ -143,7 +165,7 @@ func (a *App) state(w http.ResponseWriter, r *http.Request) {
 	defer rows.Close()
 	for rows.Next() {
 		var g Garment
-		if err = rows.Scan(&g.ID, &g.Kind, &g.Name, &g.Note, &g.Color, &g.Created, &g.Scan, &g.AI); err != nil {
+		if err = rows.Scan(&g.ID, &g.Kind, &g.Name, &g.Note, &g.Color, &g.Created, &g.Scan, &g.AI, &g.HasCutout); err != nil {
 			a.h.DBError(w, err)
 			return
 		}
@@ -161,11 +183,37 @@ func (a *App) state(w http.ResponseWriter, r *http.Request) {
 		a.h.DBError(w, err)
 		return
 	}
+	var photoCutouts bool
+	err = a.h.DB.QueryRowContext(r.Context(), "SELECT photo_cutouts FROM preferences WHERE account=?", account).Scan(&photoCutouts)
+	if err != nil && !errors.Is(err, sql.ErrNoRows) {
+		a.h.DBError(w, err)
+		return
+	}
 	apphost.JSON(w, 200, map[string]any{
-		"garments": items, "kinds": kinds, "outfit": outfit,
+		"photoCutouts": photoCutouts, "garments": items, "kinds": kinds, "outfit": outfit,
 		"aiConfigured": a.key(account) != "", "drive": a.guardURL != "",
 		"workspace": a.h.Config.WorkspaceURL,
 	})
+}
+
+func (a *App) putPreferences(w http.ResponseWriter, r *http.Request) {
+	var in struct {
+		PhotoCutouts *bool `json:"photoCutouts"`
+	}
+	if !apphost.Decode(w, r, &in) {
+		return
+	}
+	if in.PhotoCutouts == nil {
+		apphost.Problem(w, 400, "Choose whether to use photo cutouts")
+		return
+	}
+	account := accountKey(apphost.Current(r).User)
+	if _, err := a.h.DB.ExecContext(r.Context(), `INSERT INTO preferences(account,photo_cutouts) VALUES(?,?)
+		ON CONFLICT(account) DO UPDATE SET photo_cutouts=excluded.photo_cutouts`, account, *in.PhotoCutouts); err != nil {
+		a.h.DBError(w, err)
+		return
+	}
+	apphost.JSON(w, 200, in)
 }
 
 func (a *App) edit(w http.ResponseWriter, r *http.Request) {
